@@ -15,6 +15,8 @@ libraryDependencies ++= Seq(
   "org.apache.spark" %% "spark-core" % sparkVersion % sparkScope,
   "org.apache.spark" %% "spark-sql"  % sparkVersion % sparkScope,
 
+  "org.scala-lang" % "scala-compiler" % "2.12.18",
+
   "org.scalacheck" %% "scalacheck" % "1.17.0",
 
   "com.typesafe" % "config" % "1.4.3",
@@ -22,21 +24,26 @@ libraryDependencies ++= Seq(
   "org.scalatest" %% "scalatest" % "3.2.18" % Test
 )
 
-// Suppress Spark/Hadoop warnings during local run
-run / javaOptions ++= Seq(
+val sparkJavaOptions = Seq(
   "-Dlog4j.configuration=log4j.properties",
   "--add-exports=java.base/sun.nio.ch=ALL-UNNAMED",
   "--add-opens=java.base/java.nio=ALL-UNNAMED",
-  "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
+  "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+  "--add-opens=java.base/java.lang=ALL-UNNAMED",
+  "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED",
+  "--add-opens=java.base/java.util=ALL-UNNAMED",
+  "--add-opens=java.base/java.util.concurrent=ALL-UNNAMED",
+  "--add-opens=java.base/java.net=ALL-UNNAMED",
+  "--add-opens=java.base/java.text=ALL-UNNAMED",
+  "--add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
+  "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED"
 )
 
+run / javaOptions ++= sparkJavaOptions
 run / fork := true
 
 Test / fork := true
-Test / javaOptions ++= Seq(
-  "--add-exports=java.base/sun.nio.ch=ALL-UNNAMED",
-  "--add-opens=java.base/java.nio=ALL-UNNAMED"
-)
+Test / javaOptions ++= sparkJavaOptions
 
 assembly / assemblyMergeStrategy := {
   case PathList("META-INF", xs @ _*) => MergeStrategy.discard

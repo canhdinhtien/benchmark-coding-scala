@@ -62,10 +62,30 @@ class DatasetBuilder(spark: SparkSession) {
    * @return DataFrame với schema và dữ liệu theo đặc tả
    */
   def build(spec: DataSpecification): DataFrame = {
-    val schema = buildSchema(spec.fields)
-    val rng    = new Random(spec.randomSeed)
-    val rows   = (0 until spec.rowCount).map(_ => buildRow(spec.fields, rng))
-    spark.createDataFrame(spark.sparkContext.parallelize(rows), schema)
+    val schema   = buildSchema(spec.fields)
+    val rng      = new Random(spec.randomSeed)
+    val baseRows = (0 until spec.rowCount).map(_ => buildRow(spec.fields, rng))
+
+    // Xử lý Schema Evolution (nếu được bật): 10% bản ghi được inject drift/nulls
+    val evolvedRows = if (spec.phenomena.schemaEvolution) {
+      baseRows.map { row =>
+        if (rng.nextDouble() < 0.10) {
+          val seq = row.toSeq.zipWithIndex.map { case (v, idx) =>
+            val field = spec.fields(idx)
+            if (field.nullable && rng.nextDouble() < 0.50) null
+            else v
+          }
+          Row.fromSeq(seq)
+        } else row
+      }
+    } else baseRows
+
+    // Xử lý Out-of-Order Events (nếu được bật): xáo trộn thứ tự dòng
+    val finalRows = if (spec.phenomena.outOfOrderEvents) {
+      rng.shuffle(evolvedRows)
+    } else evolvedRows
+
+    spark.createDataFrame(spark.sparkContext.parallelize(finalRows), schema)
   }
 
   /**
@@ -148,16 +168,21 @@ class DatasetBuilder(spark: SparkSession) {
   private def buildSchema(fields: List[FieldSpec]): StructType = {
     StructType(fields.map { f =>
       val sparkType = f match {
-        case _: UuidFieldSpec          => StringType
-        case _: RandomStringFieldSpec  => StringType
-        case _: SkewedStringFieldSpec  => StringType
-        case _: EnumFieldSpec          => StringType
-        case _: NullableStringFieldSpec => StringType
-        case _: BoundedLongFieldSpec   => LongType
-        case _: NullableLongFieldSpec  => LongType
-        case _: BoundedDoubleFieldSpec => DoubleType
-        case _: BooleanFieldSpec       => BooleanType
-        case _: EventTimeFieldSpec     => TimestampType
+        case _: UuidFieldSpec           => StringType
+        case _: RandomStringFieldSpec   => StringType
+        case _: SkewedStringFieldSpec   => StringType
+        case _: EnumFieldSpec           => StringType
+        case _: NullableStringFieldSpec  => StringType
+        case _: BoundedLongFieldSpec    => LongType
+        case _: NullableLongFieldSpec   => LongType
+        case _: BoundedDoubleFieldSpec  => DoubleType
+        case _: NullableDoubleFieldSpec => DoubleType
+        case _: BoundedIntFieldSpec     => IntegerType
+        case _: DateFieldSpec           => DateType
+        case _: JsonStringFieldSpec     => StringType
+        case _: ArrayStringFieldSpec    => ArrayType(StringType)
+        case _: BooleanFieldSpec        => BooleanType
+        case _: EventTimeFieldSpec      => TimestampType
       }
       StructField(f.name, sparkType, nullable = f.nullable)
     })
@@ -207,6 +232,29 @@ class DatasetBuilder(spark: SparkSession) {
 
     case s: BoundedDoubleFieldSpec =>
       s.min + rng.nextDouble() * (s.max - s.min)
+
+    case s: NullableDoubleFieldSpec =>
+      if (rng.nextDouble() < s.nullRate) null
+      else s.min + rng.nextDouble() * (s.max - s.min)
+
+    case s: BoundedIntFieldSpec =>
+      s.min + rng.nextInt(s.max - s.min + 1)
+
+    case s: DateFieldSpec =>
+      val year  = s.startYear + rng.nextInt(s.endYear - s.startYear + 1)
+      val month = 1 + rng.nextInt(12)
+      val day   = 1 + rng.nextInt(28)
+      java.sql.Date.valueOf(f"$year%04d-$month%02d-$day%02d")
+
+    case s: JsonStringFieldSpec =>
+      val fieldsStr = s.keys.map { k =>
+        s""""$k":"val_${rng.nextInt(1000)}""""
+      }.mkString(",")
+      s"{$fieldsStr}"
+
+    case s: ArrayStringFieldSpec =>
+      val len = s.minLen + rng.nextInt(s.maxLen - s.minLen + 1)
+      Seq.fill(len)(s.elementValues(rng.nextInt(s.elementValues.size)))
 
     case s: BooleanFieldSpec =>
       rng.nextDouble() < s.trueRate
@@ -312,6 +360,20 @@ object DatasetBuilder {
   }
 
   /**
+   * Ghi DataFrame ra file JSON bằng Java stdlib để tránh phụ thuộc Hadoop/WinUtils.
+   */
+  def writeDataFrameAsJson(df: DataFrame, outputPath: String): Unit = {
+    val path = Paths.get(outputPath)
+    Option(path.getParent).foreach { parent =>
+      if (!Files.exists(parent)) Files.createDirectories(parent)
+    }
+
+    val jsonRows = df.toJSON.collect()
+    val content  = jsonRows.mkString("[", "," + System.lineSeparator(), "]")
+    Files.write(path, content.getBytes(StandardCharsets.UTF_8))
+  }
+
+  /**
    * Tạo DatasetBuilder và sinh ngay một DataFrame.
    *
    * {{{
@@ -341,7 +403,10 @@ object DatasetBuilder {
       DataSpecification.ecommerceTransactions(rowCount, seed),
       DataSpecification.iotSensorReadings(rowCount, seed),
       DataSpecification.adClickEvents(rowCount, seed),
-      DataSpecification.cleanData(rowCount, seed)
+      DataSpecification.cleanData(rowCount, seed),
+      DataSpecification.slowlyChangingDimensions(rowCount, seed),
+      DataSpecification.financialTransactions(rowCount, seed),
+      DataSpecification.streamingSessionData(rowCount, seed)
     )
     specs.foreach { spec =>
       println(s"\n[DatasetBuilder] Building: ${spec.name}")

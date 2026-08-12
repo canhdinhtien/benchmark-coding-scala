@@ -43,7 +43,11 @@ class ReferencePipelineSpec extends AnyFunSuite {
 
   private def deleteRecursively(path: Path): Unit = {
     if (Files.exists(path)) {
-      Files.walk(path).sorted(java.util.Comparator.reverseOrder()).forEach(Files.deleteIfExists)
+      scala.util.Try {
+        Files.walk(path).sorted(java.util.Comparator.reverseOrder()).forEach { p =>
+          scala.util.Try(Files.deleteIfExists(p))
+        }
+      }
     }
   }
 }

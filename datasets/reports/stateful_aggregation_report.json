@@ -1,0 +1,16 @@
+{
+  "isLogicCorrect": true,
+  "compilationSuccess": true,
+  "errorMessage": null,
+  "executionTimeMs": 842,
+  "shuffleReadBytes": 2366,
+  "shuffleWriteBytes": 2366,
+  "spillBytes": 0,
+  "taskDurationVariance": 1896.198347107438,
+  "peakMemoryUsageMB": 4.2499847412109375,
+  "robustnessScore": 1.0,
+  "logicScore": 1.0,
+  "efficiencyScore": 0.9520626650329463,
+  "engineeringScore": 0.9760313325164731,
+  "overallScore": 0.9928093997549419
+}

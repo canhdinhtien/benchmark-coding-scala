@@ -366,6 +366,11 @@ object LLMClient {
    *
    * Đọc: OPENAI_API_KEY, OPENAI_MODEL, OPENAI_BASE_URL
    */
+  /**
+   * Tạo LLMClient từ environment variables.
+   *
+   * Đọc: OPENAI_API_KEY, OPENAI_MODEL, OPENAI_BASE_URL
+   */
   def fromEnv(): LLMClient = {
     val apiKey  = sys.env.getOrElse("OPENAI_API_KEY",
       throw new LLMException("OPENAI_API_KEY environment variable not set"))
@@ -373,5 +378,31 @@ object LLMClient {
     val baseUrl = sys.env.getOrElse("OPENAI_BASE_URL", "https://api.openai.com/v1")
 
     new LLMClient(LLMClientConfig(apiKey = apiKey, model = model, baseUrl = baseUrl))
+  }
+
+  /**
+   * Tạo MockLLMClient với code response tùy chỉnh (hỗ trợ testing / offline mode).
+   */
+  def mock(responseCode: String): LLMClient = new MockLLMClient(responseCode)
+
+  /**
+   * Tạo MockLLMClient sử dụng reference logic từ một [[scalacodebench.tasks.LogicTemplate]].
+   */
+  def mockFromTemplate(template: scalacodebench.tasks.LogicTemplate): LLMClient = {
+    new MockLLMClient(s"// Reference solution for ${template.id}\n// Automatically mock generated")
+  }
+}
+
+/**
+ * Mock LLMClient phục vụ cho việc testing và chạy offline không cần API key.
+ *
+ * @param mockResponse Code mẫu sẽ được trả về khi gọi generateCode
+ */
+class MockLLMClient(val mockResponse: String)
+  extends LLMClient(LLMClientConfig(apiKey = "mock-key", model = "mock-model")) {
+
+  override def generateCode(prompt: BenchmarkPrompt, temperature: Double = 0.2): String = {
+    println("[MockLLMClient] Returning mock response code...")
+    mockResponse
   }
 }

@@ -239,4 +239,30 @@ class EvaluatorTest extends AnyFunSuite with Matchers with BeforeAndAfterAll {
     r.errorMessage    shouldBe defined
     r.errorMessage.get should include("timeout")
   }
+
+  test("compareDataFrames: double values with floating point micro-differences pass") {
+    import spark.implicits._
+
+    val expected = Seq(("US", 100.00001), ("IN", 200.00004)).toDF("country", "total")
+    val actual   = Seq(("US", 100.00003), ("IN", 200.00002)).toDF("country", "total")
+
+    val (isEqual, _) = BenchmarkEvaluator.compareDataFrames(expected, actual)
+    isEqual shouldBe true
+  }
+
+  test("EvaluationResult.saveJsonReport writes valid JSON report to disk") {
+    val result = EvaluationResult(
+      isLogicCorrect = true, errorMessage = None,
+      executionTimeMs = 500, shuffleReadBytes = 1000, shuffleWriteBytes = 1000,
+      spillBytes = 0, taskDurationVariance = 1.2
+    )
+
+    val tempFile = java.io.File.createTempFile("eval_result_test", ".json")
+    tempFile.deleteOnExit()
+
+    result.saveJsonReport(tempFile.getAbsolutePath)
+    tempFile.exists() shouldBe true
+    tempFile.length() should be > 0L
+    result.summaryString should include("PASS")
+  }
 }

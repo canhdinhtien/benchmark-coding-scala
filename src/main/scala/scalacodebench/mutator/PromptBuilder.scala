@@ -70,6 +70,89 @@ class PromptBuilder {
   }
 
   /**
+   * Xây dựng prompt từ một [[MutatedScenario]] đã sinh.
+   */
+  def buildWithMutatedScenario(
+    template: LogicTemplate,
+    scenario: MutatedScenario,
+    includeTrackBHints: Boolean = false
+  ): BenchmarkPrompt = {
+    val fullStatement = s"${scenario.toFormattedText}\n${template.taskDescription}"
+    val allConstraints = (template.technicalConstraints ++ scenario.requirements).distinct
+    build(
+      problemStatement     = fullStatement,
+      dataSpec             = template.defaultDataSpec,
+      technicalConstraints = allConstraints,
+      includeTrackBHints   = includeTrackBHints
+    )
+  }
+
+  /**
+   * Tự động sinh prompt đột biến theo seed cho một [[LogicTemplate]].
+   */
+  def buildWithMutation(
+    template: LogicTemplate,
+    seed: Long = 42L,
+    includeTrackBHints: Boolean = false
+  ): BenchmarkPrompt = {
+    val scenario = ScenarioMutator.mutate(template, seed)
+    buildWithMutatedScenario(template, scenario, includeTrackBHints)
+  }
+
+  /**
+   * Sinh hàng loạt BenchmarkPrompt cho danh sách các template.
+   *
+   * @param templates            List các template
+   * @param scenariosPerTemplate Số kịch bản đột biến cho mỗi template
+   * @param includeTrackBHints   Có kèm gợi ý tối ưu không
+   * @return                     List các cặp (templateId, BenchmarkPrompt)
+   */
+  def buildBatch(
+    templates: Seq[LogicTemplate] = scalacodebench.tasks.LogicTemplateRegistry.all,
+    scenariosPerTemplate: Int = 1,
+    includeTrackBHints: Boolean = false
+  ): List[(String, BenchmarkPrompt)] = {
+    templates.flatMap { template =>
+      val scenarios = ScenarioMutator.generateScenarios(template, scenariosPerTemplate)
+      scenarios.map { scenario =>
+        template.id -> buildWithMutatedScenario(template, scenario, includeTrackBHints)
+      }
+    }.toList
+  }
+
+  /**
+   * Lưu danh sách BenchmarkPrompt ra file JSON đĩa.
+   *
+   * @param prompts    Danh sách cặp (templateId, BenchmarkPrompt)
+   * @param outputPath Đường dẫn file JSON đầu ra
+   */
+  def savePromptsToJson(prompts: List[(String, BenchmarkPrompt)], outputPath: String): Unit = {
+    val jsonItems = prompts.map { case (id, p) =>
+      s"""{
+         |  "templateId": "$id",
+         |  "estimatedTokens": ${p.estimatedTokenCount},
+         |  "systemMessage": "${escapeJson(p.systemMessage)}",
+         |  "userMessage": "${escapeJson(p.userMessage)}"
+         |}""".stripMargin
+    }.mkString(",\n")
+
+    val fullJson = s"[\n$jsonItems\n]"
+    val path = java.nio.file.Paths.get(outputPath)
+    Option(path.getParent).foreach { parent =>
+      if (!java.nio.file.Files.exists(parent)) java.nio.file.Files.createDirectories(parent)
+    }
+    java.nio.file.Files.write(path, fullJson.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    println(s"[PromptBuilder] Saved ${prompts.size} prompt(s) to JSON file: $outputPath")
+  }
+
+  private def escapeJson(s: String): String =
+    s.replace("\\", "\\\\")
+     .replace("\"", "\\\"")
+     .replace("\n", "\\n")
+     .replace("\r", "\\r")
+     .replace("\t", "\\t")
+
+  /**
    * Xây dựng prompt từ các thành phần rời.
    *
    * @param problemStatement     Mô tả bài toán đầy đủ

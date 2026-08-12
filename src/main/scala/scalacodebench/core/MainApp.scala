@@ -91,13 +91,19 @@ object MainApp {
       case "list" =>
         LogicTemplateRegistry.printAll()
 
-      case "demo" =>
+      case "mutate" =>
         val templateId = args.lift(1).getOrElse("stateful_aggregation")
-        runDemo(templateId)
+        val count      = args.lift(2).flatMap(s => Try(s.toInt).toOption).getOrElse(3)
+        runMutate(templateId, count)
+
+      case "report" =>
+        val templateId = args.lift(1)
+        val outputDir  = args.lift(2).getOrElse("datasets/reports")
+        runReport(templateId, outputDir)
 
       case unknown =>
         println(s"Unknown mode: '$unknown'")
-        println("Available modes: generate, evaluate, build, list, demo")
+        println("Available modes: generate, evaluate, build, list, demo, mutate, report")
         sys.exit(1)
     }
   }
@@ -142,15 +148,21 @@ object MainApp {
         DataSpecification.ecommerceTransactions(rowCount),
         DataSpecification.iotSensorReadings(rowCount),
         DataSpecification.adClickEvents(rowCount),
-        DataSpecification.cleanData(rowCount)
+        DataSpecification.cleanData(rowCount),
+        DataSpecification.slowlyChangingDimensions(rowCount),
+        DataSpecification.financialTransactions(rowCount),
+        DataSpecification.streamingSessionData(rowCount)
       )
       case "ecommerce" => List(DataSpecification.ecommerceTransactions(rowCount))
       case "iot"       => List(DataSpecification.iotSensorReadings(rowCount))
       case "ad"        => List(DataSpecification.adClickEvents(rowCount))
       case "clean"     => List(DataSpecification.cleanData(rowCount))
+      case "scd" | "slowly_changing_dimensions" => List(DataSpecification.slowlyChangingDimensions(rowCount))
+      case "financial" | "financial_transactions" => List(DataSpecification.financialTransactions(rowCount))
+      case "session" | "streaming_session_data"   => List(DataSpecification.streamingSessionData(rowCount))
       case unknown =>
         println(s"[Generate] Unknown spec: '$unknown'")
-        println("[Generate] Available: all | ecommerce | iot | ad | clean")
+        println("[Generate] Available: all | ecommerce | iot | ad | clean | scd | financial | session")
         spark.stop()
         sys.exit(1)
     }
@@ -445,6 +457,87 @@ object MainApp {
 
     sandbox.shutdown()
     spark.stop()
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Mode: mutate (SINH CÂU YÊU CẦU BÀI TOÁN - SCENARIO MUTATION)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Sinh và hiển thị các kịch bản câu yêu cầu bài toán đột biến nghiệp vụ.
+   *
+   * @param templateId ID của template (hoặc "all")
+   * @param count      Số lượng bài toán cần sinh cho mỗi template
+   */
+  private def runMutate(templateId: String, count: Int): Unit = {
+    val templates = if (templateId.equalsIgnoreCase("all")) LogicTemplateRegistry.all
+    else LogicTemplateRegistry.find(templateId).map(List(_)).getOrElse {
+      println(s"[MainApp] Template '$templateId' not found.")
+      LogicTemplateRegistry.printAll()
+      sys.exit(1)
+    }
+
+    val promptBuilder = new scalacodebench.mutator.PromptBuilder()
+
+    templates.foreach { template =>
+      println("\n" + "=" * 70)
+      println(s"[Mutate] Generating $count business scenarios for template: ${template.id} (${template.name})")
+      println("=" * 70)
+
+      val scenarios = scalacodebench.mutator.ScenarioMutator.generateScenarios(template, count)
+      scenarios.zipWithIndex.foreach { case (sc, idx) =>
+        println(s"\n--- Scenario #${idx + 1} ---")
+        println(sc.toFormattedText)
+
+        val prompt = promptBuilder.buildWithMutatedScenario(template, sc)
+        println(s"  Estimated prompt tokens: ~${prompt.estimatedTokenCount}")
+      }
+    }
+    println("\n" + "=" * 70)
+    println(s"[Mutate] Completed generating scenarios for ${templates.size} template(s).")
+    println("=" * 70 + "\n")
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Mode: report (ĐÁNH GIÁ VÀ XUẤT BÁO CÁO REPORT DẠNG JSON)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Chạy đánh giá và xuất file JSON report chi tiết ra đĩa.
+   *
+   * @param templateId Option[String] - ID template hoặc None (tất cả)
+   * @param outputDir  Thư mục lưu báo cáo JSON
+   */
+  private def runReport(templateId: Option[String], outputDir: String): Unit = {
+    val templates = templateId match {
+      case None | Some("all") => LogicTemplateRegistry.all
+      case Some(id) => LogicTemplateRegistry.find(id) match {
+        case Some(t) => List(t)
+        case None =>
+          println(s"[MainApp] Template '$id' not found.")
+          LogicTemplateRegistry.printAll()
+          sys.exit(1)
+      }
+    }
+
+    println(s"[MainApp] Running benchmark evaluation and generating JSON reports to: $outputDir")
+    val spark   = buildSparkSession()
+    val sandbox = new SandboxExecutor(spark, SandboxConfig.default)
+
+    templates.foreach { template =>
+      println(s"\n[MainApp] Processing report for template: ${template.id}")
+      val pipeline = new ReferencePipeline(template)
+      val (inputDF, groundTruthDF) = pipeline.buildDatasetAndGroundTruth(spark)
+      val result = sandbox.execute(inputDF, groundTruthDF, template.referenceLogic)
+
+      val reportFile = s"$outputDir/${template.id}_report.json"
+      result.saveJsonReport(reportFile)
+      println(s"[MainApp] Summary: ${result.summaryString}")
+    }
+
+    sandbox.shutdown()
+    spark.stop()
+    println(s"\n[MainApp] ✓ Done generating reports for ${templates.size} template(s).")
   }
 
   // ─────────────────────────────────────────────────────────────────────────

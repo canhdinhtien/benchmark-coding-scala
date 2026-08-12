@@ -242,6 +242,79 @@ class DataSpecificationTest extends AnyFunSuite with Matchers with BeforeAndAfte
     all(values) should (be >= 10.0 and be <= 500.0)
   }
 
+  test("DatasetBuilder: BoundedIntFieldSpec produces values within range") {
+    val spec = DataSpecification(
+      name = "int_test",
+      description = "int test",
+      fields = List(FieldSpec.boundedInt("page_depth", 1, 10)),
+      rowCount = 500,
+      randomSeed = 42L
+    )
+    val df = new DatasetBuilder(spark).build(spec)
+    import spark.implicits._
+    val values = df.select("page_depth").as[Int].collect()
+    all(values) should (be >= 1 and be <= 10)
+  }
+
+  test("DatasetBuilder: DateFieldSpec produces valid date values") {
+    val spec = DataSpecification(
+      name = "date_test",
+      description = "date test",
+      fields = List(FieldSpec.date("effective_date", 2022, 2024)),
+      rowCount = 100,
+      randomSeed = 42L
+    )
+    val df = new DatasetBuilder(spark).build(spec)
+    df.schema("effective_date").dataType shouldBe DateType
+    df.count() shouldBe 100L
+  }
+
+  test("DatasetBuilder: JsonStringFieldSpec produces valid JSON formatted string") {
+    val spec = DataSpecification(
+      name = "json_test",
+      description = "json test",
+      fields = List(FieldSpec.json("info", List("ip", "os"))),
+      rowCount = 50,
+      randomSeed = 42L
+    )
+    val df = new DatasetBuilder(spark).build(spec)
+    val sample = df.select("info").first().getString(0)
+    sample should startWith("{")
+    sample should include("ip")
+    sample should include("os")
+  }
+
+  test("DatasetBuilder: ArrayStringFieldSpec produces ArrayType schema") {
+    val spec = DataSpecification(
+      name = "array_test",
+      description = "array test",
+      fields = List(FieldSpec.array("tags", List("t1", "t2", "t3"))),
+      rowCount = 50,
+      randomSeed = 42L
+    )
+    val df = new DatasetBuilder(spark).build(spec)
+    df.schema("tags").dataType shouldBe ArrayType(StringType)
+  }
+
+  test("DatasetBuilder: outOfOrderEvents and schemaEvolution phenomena execution") {
+    val spec = DataSpecification(
+      name = "phenomena_test",
+      description = "phenomena test",
+      fields = List(
+        FieldSpec.uuid("id"),
+        FieldSpec.nullable("opt_col", 0.5)
+      ),
+      phenomena = DataPhenomena(
+        schemaEvolution = true,
+        outOfOrderEvents = true
+      ),
+      rowCount = 100,
+      randomSeed = 42L
+    )
+    val df = new DatasetBuilder(spark).build(spec)
+    df.count() shouldBe 100L
+  }
+
   // ─────────────────────────────────────────────────────────────────────────
   // Pre-built specs
   // ─────────────────────────────────────────────────────────────────────────
@@ -260,6 +333,27 @@ class DataSpecificationTest extends AnyFunSuite with Matchers with BeforeAndAfte
     df.schema.fieldNames should contain allOf("sensor_id", "region", "temperature")
   }
 
+  test("DataSpecification.slowlyChangingDimensions: builds without error") {
+    val spec = DataSpecification.slowlyChangingDimensions(rowCount = 300)
+    val df   = new DatasetBuilder(spark).build(spec)
+    df.count() shouldBe 300L
+    df.schema.fieldNames should contain allOf("customer_id", "tier", "effective_date", "contact_info")
+  }
+
+  test("DataSpecification.financialTransactions: builds without error") {
+    val spec = DataSpecification.financialTransactions(rowCount = 400)
+    val df   = new DatasetBuilder(spark).build(spec)
+    df.count() shouldBe 400L
+    df.schema.fieldNames should contain allOf("transfer_id", "source_account", "amount", "risk_tags")
+  }
+
+  test("DataSpecification.streamingSessionData: builds without error") {
+    val spec = DataSpecification.streamingSessionData(rowCount = 350)
+    val df   = new DatasetBuilder(spark).build(spec)
+    df.count() shouldBe 350L
+    df.schema.fieldNames should contain allOf("session_id", "user_id", "action", "page_depth")
+  }
+
   test("DataSpecification.cleanData: has no phenomena") {
     val spec = DataSpecification.cleanData()
     spec.phenomena.skewFactor   shouldBe 0.0
@@ -268,7 +362,7 @@ class DataSpecificationTest extends AnyFunSuite with Matchers with BeforeAndAfte
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // FieldSpec factories
+  // FieldSpec factories & Export helpers
   // ─────────────────────────────────────────────────────────────────────────
 
   test("FieldSpec.uuid: creates non-nullable UuidFieldSpec") {
@@ -286,5 +380,16 @@ class DataSpecificationTest extends AnyFunSuite with Matchers with BeforeAndAfte
     val f = FieldSpec.nullable("col", nullRate = 0.4)
     f.asInstanceOf[NullableStringFieldSpec].nullRate shouldBe 0.4
     f.nullable shouldBe true
+  }
+
+  test("DatasetBuilder.writeDataFrameAsJson exports JSON file") {
+    val spec = DataSpecification.cleanData(rowCount = 10)
+    val df   = new DatasetBuilder(spark).build(spec)
+    val tempFile = java.io.File.createTempFile("json_export_test", ".json")
+    tempFile.deleteOnExit()
+
+    DatasetBuilder.writeDataFrameAsJson(df, tempFile.getAbsolutePath)
+    tempFile.exists() shouldBe true
+    tempFile.length() should be > 0L
   }
 }

@@ -144,6 +144,34 @@ case class EvaluationResult(
   }
   
   /**
+   * Trả về chuỗi tóm tắt 1 dòng.
+   */
+  def summaryString: String = {
+    val passStr = if (isLogicCorrect) "PASS" else "FAIL"
+    f"[$passStr] Logic: ${logicScore * 100}%.1f%% | Eng: ${engineeringScore * 100}%.1f%% | Overall: ${overallScore * 100}%.1f%% | Time: ${executionTimeMs}ms"
+  }
+
+  /**
+   * Chuyển đổi kết quả thành Map định dạng key-value.
+   */
+  def toSummaryMap: Map[String, Any] = Map(
+    "isLogicCorrect" -> isLogicCorrect,
+    "compilationSuccess" -> compilationSuccess,
+    "errorMessage" -> errorMessage.orNull,
+    "executionTimeMs" -> executionTimeMs,
+    "shuffleReadBytes" -> shuffleReadBytes,
+    "shuffleWriteBytes" -> shuffleWriteBytes,
+    "spillBytes" -> spillBytes,
+    "taskDurationVariance" -> taskDurationVariance,
+    "peakMemoryUsageMB" -> peakMemoryUsageMB,
+    "robustnessScore" -> robustnessScore,
+    "logicScore" -> logicScore,
+    "efficiencyScore" -> efficiencyScore,
+    "engineeringScore" -> engineeringScore,
+    "overallScore" -> overallScore
+  )
+
+  /**
    * Export kết quả dưới dạng JSON string để lưu trữ hoặc truyền tải.
    */
   def toJson: String = {
@@ -163,6 +191,18 @@ case class EvaluationResult(
        |  "engineeringScore": $engineeringScore,
        |  "overallScore": $overallScore
        |}""".stripMargin
+  }
+
+  /**
+   * Lưu báo cáo kết quả ra file JSON đĩa.
+   */
+  def saveJsonReport(outputPath: String): Unit = {
+    val path = java.nio.file.Paths.get(outputPath)
+    Option(path.getParent).foreach { parent =>
+      if (!java.nio.file.Files.exists(parent)) java.nio.file.Files.createDirectories(parent)
+    }
+    java.nio.file.Files.write(path, toJson.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+    println(s"[EvaluationResult] Saved JSON report to: $outputPath")
   }
 }
 

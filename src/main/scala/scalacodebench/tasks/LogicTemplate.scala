@@ -544,7 +544,11 @@ object LogicTemplateRegistry {
     SlidingWindowTemplate(),
     SkewedJoinTemplate(),
     IncrementalUpsertTemplate(),
-    SlowlyChangingDimensionsTemplate()
+    SlowlyChangingDimensionsTemplate(),
+    scalacodebench.tasks.templates.SessionizationTemplate(),
+    scalacodebench.tasks.templates.CdcMergeUpsertTemplate(),
+    scalacodebench.tasks.templates.NestedJsonExplodeTemplate(),
+    scalacodebench.tasks.templates.BroadcastLookupTemplate()
   )
 
   /** Map từ template ID -> LogicTemplate để tra cứu nhanh. */

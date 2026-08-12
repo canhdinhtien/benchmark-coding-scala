@@ -112,6 +112,30 @@ class SandboxExecutor(
   }
 
   /**
+   * Biên dịch và thực thi một đoạn mã nguồn Scala thô do LLM sinh ra.
+   *
+   * @param inputDF     DataFrame đầu vào
+   * @param groundTruth DataFrame Ground Truth
+   * @param codeString  Đoạn mã nguồn Scala (raw text từ LLM)
+   * @return            [[EvaluationResult]]
+   */
+  def executeCodeString(
+    inputDF: DataFrame,
+    groundTruth: DataFrame,
+    codeString: String
+  ): EvaluationResult = {
+    println(s"[SandboxExecutor] Compiling dynamic Scala code snippet...")
+    DynamicCodeCompiler.compile(codeString) match {
+      case Success(compiledLogic) =>
+        println("[SandboxExecutor] Compilation SUCCESS. Running inside sandbox...")
+        execute(inputDF, groundTruth, compiledLogic)
+      case Failure(err) =>
+        println(s"[SandboxExecutor] Compilation FAILED: ${err.getMessage}")
+        EvaluationResult.compilationFailed(s"Compilation error: ${err.getMessage}")
+    }
+  }
+
+  /**
    * Thực thi nhiều kịch bản robustness liên tiếp.
    *
    * Chạy cùng một logic trên nhiều bộ dữ liệu khác nhau (generated từ

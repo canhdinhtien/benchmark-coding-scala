@@ -103,6 +103,7 @@ case class DataSpecification(
     if (hasLateEvents)  sb.append(s"  - Late Events: ${(phenomena.lateEventRate * 100).toInt}% events arrive late (past watermark)\n")
     if (hasNullHeavy)   sb.append(s"  - Null Values: ~${(phenomena.nullRate * 100).toInt}% of optional fields are null\n")
     if (phenomena.schemaEvolution) sb.append("  - Schema Evolution: some records may have extra/missing fields\n")
+    if (phenomena.outOfOrderEvents) sb.append("  - Out-of-Order Events: event sequence order is shuffled\n")
     sb.toString()
   }
 }
@@ -309,6 +310,72 @@ case class EnumFieldSpec(
   val describeDistribution = s"Enum[${values.mkString(", ")}] (uniform)"
 }
 
+/**
+ * Trường Integer với khoảng giá trị xác định.
+ */
+case class BoundedIntFieldSpec(
+  name: String,
+  min: Int,
+  max: Int,
+  nullable: Boolean = false
+) extends FieldSpec {
+  val dataType = "IntegerType"
+  val describeDistribution = s"Uniform integer [$min, $max]"
+}
+
+/**
+ * Trường Double với tỷ lệ null xác định.
+ */
+case class NullableDoubleFieldSpec(
+  name: String,
+  nullRate: Double = 0.2,
+  min: Double = 0.0,
+  max: Double = 1000.0,
+  nullable: Boolean = true
+) extends FieldSpec {
+  val dataType = "DoubleType"
+  val describeDistribution = f"Optional double [$min%.2f, $max%.2f] (${nullRate * 100}%.0f%% null)"
+}
+
+/**
+ * Trường Date formatted yyyy-MM-dd.
+ */
+case class DateFieldSpec(
+  name: String,
+  startYear: Int = 2020,
+  endYear: Int = 2025,
+  nullable: Boolean = false
+) extends FieldSpec {
+  val dataType = "DateType"
+  val describeDistribution = s"Date formatted yyyy-MM-dd [$startYear - $endYear]"
+}
+
+/**
+ * Trường JSON String sinh thông tin dạng key-value JSON.
+ */
+case class JsonStringFieldSpec(
+  name: String,
+  keys: List[String] = List("device", "os", "ip", "session_id"),
+  nullable: Boolean = false
+) extends FieldSpec {
+  val dataType = "StringType"
+  val describeDistribution = s"JSON object string with keys [${keys.mkString(", ")}]"
+}
+
+/**
+ * Trường Array[String] (mảng thẻ/log).
+ */
+case class ArrayStringFieldSpec(
+  name: String,
+  elementValues: List[String] = List("tag_a", "tag_b", "tag_c", "tag_d"),
+  minLen: Int = 1,
+  maxLen: Int = 4,
+  nullable: Boolean = false
+) extends FieldSpec {
+  val dataType = "ArrayType(StringType)"
+  val describeDistribution = s"Array[String] of length [$minLen-$maxLen] from [${elementValues.mkString(", ")}]"
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // DataPhenomena
 // ─────────────────────────────────────────────────────────────────────────────
@@ -383,6 +450,26 @@ object FieldSpec {
   /** Tạo trường Double với khoảng uniform. */
   def bounded(name: String, min: Double, max: Double): BoundedDoubleFieldSpec =
     BoundedDoubleFieldSpec(name, min, max)
+
+  /** Tạo trường Integer với khoảng uniform. */
+  def boundedInt(name: String, min: Int, max: Int): BoundedIntFieldSpec =
+    BoundedIntFieldSpec(name, min, max)
+
+  /** Tạo trường Double có thể null. */
+  def nullableDouble(name: String, nullRate: Double = 0.2, min: Double = 0.0, max: Double = 1000.0): NullableDoubleFieldSpec =
+    NullableDoubleFieldSpec(name, nullRate, min, max)
+
+  /** Tạo trường Date. */
+  def date(name: String, startYear: Int = 2020, endYear: Int = 2025): DateFieldSpec =
+    DateFieldSpec(name, startYear, endYear)
+
+  /** Tạo trường JSON String. */
+  def json(name: String, keys: List[String] = List("device", "os", "ip", "session_id")): JsonStringFieldSpec =
+    JsonStringFieldSpec(name, keys)
+
+  /** Tạo trường Array[String]. */
+  def array(name: String, elementValues: List[String] = List("tag_a", "tag_b", "tag_c"), minLen: Int = 1, maxLen: Int = 3): ArrayStringFieldSpec =
+    ArrayStringFieldSpec(name, elementValues, minLen, maxLen)
 
   /** Tạo trường Boolean. */
   def boolean(name: String, trueRate: Double = 0.5): BooleanFieldSpec =
@@ -541,6 +628,78 @@ object DataSpecification {
         FieldSpec.boolean("is_active")
       ),
       phenomena = DataPhenomena(),
+      rowCount = rowCount,
+      randomSeed = seed
+    )
+
+  /**
+   * Dataset Slowly Changing Dimensions (SCD Type 2).
+   */
+  def slowlyChangingDimensions(rowCount: Int = 30000, seed: Long = 42L): DataSpecification =
+    DataSpecification(
+      name = "slowly_changing_dimensions",
+      description = "Customer profile updates over time (SCD Type 2 scenario)",
+      fields = List(
+        FieldSpec.uuid("customer_id"),
+        FieldSpec.randomString("name", 5, 15),
+        FieldSpec.skewed("tier", Map("GOLD" -> 20.0, "SILVER" -> 30.0, "BRONZE" -> 50.0)),
+        FieldSpec.date("effective_date", 2022, 2025),
+        FieldSpec.json("contact_info", List("email", "phone", "address")),
+        FieldSpec.boolean("is_current", trueRate = 0.3)
+      ),
+      phenomena = DataPhenomena(
+        nullRate = 0.10,
+        schemaEvolution = true
+      ),
+      rowCount = rowCount,
+      randomSeed = seed
+    )
+
+  /**
+   * Dataset Giao dịch tài chính phát hiện gian lận.
+   */
+  def financialTransactions(rowCount: Int = 80000, seed: Long = 42L): DataSpecification =
+    DataSpecification(
+      name = "financial_transactions",
+      description = "High-frequency financial transfers with fraud indicators and heavy skew",
+      fields = List(
+        FieldSpec.uuid("transfer_id"),
+        FieldSpec.skewed("source_account", Map("ACC_VIP" -> 60.0, "ACC_REGULAR" -> 30.0, "ACC_NEW" -> 10.0)),
+        FieldSpec.uuid("target_account"),
+        FieldSpec.bounded("amount", 10.0, 500000.0),
+        FieldSpec.eventTime("transfer_time", lateEventRate = 0.02),
+        FieldSpec.boolean("is_flagged", trueRate = 0.01),
+        FieldSpec.array("risk_tags", List("HIGH_AMOUNT", "NEW_IP", "LATE_NIGHT", "FOREIGN_GEO"))
+      ),
+      phenomena = DataPhenomena(
+        skewFactor = 0.60,
+        lateEventRate = 0.02
+      ),
+      rowCount = rowCount,
+      randomSeed = seed
+    )
+
+  /**
+   * Dataset Streaming Sessionization / Sliding Window Analytics.
+   */
+  def streamingSessionData(rowCount: Int = 60000, seed: Long = 42L): DataSpecification =
+    DataSpecification(
+      name = "streaming_session_data",
+      description = "User activity stream for session window analytics",
+      fields = List(
+        FieldSpec.uuid("session_id"),
+        FieldSpec.uuid("user_id"),
+        FieldSpec.enum("action", List("VIEW", "ADD_TO_CART", "CHECKOUT", "LEAVE")),
+        FieldSpec.eventTime("event_time", lateEventRate = 0.20),
+        FieldSpec.boundedInt("page_depth", 1, 50),
+        FieldSpec.nullableDouble("dwell_time_sec", nullRate = 0.15, min = 0.5, max = 300.0)
+      ),
+      phenomena = DataPhenomena(
+        skewFactor = 0.30,
+        lateEventRate = 0.20,
+        nullRate = 0.15,
+        outOfOrderEvents = true
+      ),
       rowCount = rowCount,
       randomSeed = seed
     )

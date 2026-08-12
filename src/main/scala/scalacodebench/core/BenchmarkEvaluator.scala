@@ -192,16 +192,28 @@ object BenchmarkEvaluator {
       return (false, Some(msg))
     }
 
-    // Check 3: Data content (align column order before comparing)
-    val orderedCols   = expectedFields.map(f => col(f.name))
-    val expectedAligned = expected.select(orderedCols: _*)
-    val actualAligned   = actual.select(orderedCols: _*)
+    // Check 3: Data content (align column order & apply floating point tolerance)
+    import org.apache.spark.sql.types.{DoubleType, FloatType}
+    val roundedCols = expectedFields.map { f =>
+      f.dataType match {
+        case DoubleType | FloatType => round(col(f.name), 4).as(f.name)
+        case _                      => col(f.name)
+      }
+    }
 
-    val missingRows = expectedAligned.exceptAll(actualAligned).count()
-    val extraRows   = actualAligned.exceptAll(expectedAligned).count()
+    val expectedAligned = expected.select(roundedCols: _*)
+    val actualAligned   = actual.select(roundedCols: _*)
+
+    val missingDF   = expectedAligned.exceptAll(actualAligned)
+    val extraDF     = actualAligned.exceptAll(expectedAligned)
+    val missingRows = missingDF.count()
+    val extraRows   = extraDF.count()
 
     if (missingRows > 0 || extraRows > 0) {
-      val msg = s"Data mismatch: $missingRows row(s) missing, $extraRows row(s) extra vs ground truth."
+      val missingSample = missingDF.take(3).map(_.mkString(", ")).mkString(" | ")
+      val extraSample   = extraDF.take(3).map(_.mkString(", ")).mkString(" | ")
+      val msg = s"Data mismatch: $missingRows row(s) missing, $extraRows row(s) extra vs ground truth. " +
+                s"Missing sample: [$missingSample]. Extra sample: [$extraSample]."
       return (false, Some(msg))
     }
 
